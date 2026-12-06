@@ -31,8 +31,7 @@ build/
 
 ### VS Code ###
 .vscode/
-# Build files
-target/
+
 
 # Local database files
 *.db
@@ -45,3 +44,6 @@ target/
 
 # Eclipse workspace
 .metadata/
+
+# Log files
+*.log
