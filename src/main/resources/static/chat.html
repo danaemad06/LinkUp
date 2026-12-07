@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LinkUp - Chat</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+
+<body class="chat-page">
+
+    <div class="chat-container">
+
+        <aside class="sidebar">
+
+            <h2>LinkUp</h2>
+
+            <p id="currentUser"></p>
+
+            <label for="protocol">Protocol</label>
+
+            <select id="protocol">
+                <option value="http">HTTP</option>
+                <option value="websocket">WebSocket</option>
+            </select>
+
+            <p id="connectionStatus">Disconnected</p>
+
+            <h3>Users</h3>
+
+            <div id="userList"></div>
+
+            <h3>Groups</h3>
+
+            <div id="groupList"></div>
+
+            <button id="createGroupBtn">Create Group</button>
+
+            <button id="logoutBtn">Logout</button>
+            <a href="dashboard.html" class="dashboard-link">
+    Live Metrics Dashboard </a>
+
+        </aside>
+
+        <main class="chat-area">
+
+            <header class="chat-header">
+                <h2 id="chatTitle">Select a conversation</h2>
+            </header>
+
+            <div id="messages" class="messages" role="log"></div>
+
+            <form id="messageForm" class="message-form">
+
+                <textarea id="messageInput"
+                          aria-label="Message"
+                          placeholder="Type a message..."
+                          required></textarea>
+
+                <button id="sendBtn" type="submit">
+                    Send
+                </button>
+
+            </form>
+
+            <p id="chatStatus" role="status"></p>
+
+        </main>
+
+    </div>
+
+    <script src="js/chat.js"></script>
+
+</body>
+</html>
+
