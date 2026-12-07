@@ -10,13 +10,20 @@ import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
 @EnableWebSocket
 public class WebSocketConfig implements WebSocketConfigurer {
 
+    private final LinkUpWebSocketHandler webSocketHandler;
+
+    public WebSocketConfig(LinkUpWebSocketHandler webSocketHandler) {
+        this.webSocketHandler = webSocketHandler;
+    }
+
     @Override
     public void registerWebSocketHandlers(
             WebSocketHandlerRegistry registry) {
 
         registry.addHandler(
-                new LinkUpWebSocketHandler(),
+                webSocketHandler,
                 "/ws"
         ).setAllowedOrigins("*");
     }
 }
+
