@@ -21,6 +21,11 @@ public class LinkUpWebSocketHandler extends TextWebSocketHandler {
 
     private final Map<String, WebSocketSession> sessions =
             new ConcurrentHashMap<>();
+    private final java.util.concurrent.atomic.AtomicLong messagesReceived =
+        new java.util.concurrent.atomic.AtomicLong(0);
+
+private final java.util.concurrent.atomic.AtomicLong messagesSent =
+        new java.util.concurrent.atomic.AtomicLong(0);
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
@@ -33,6 +38,7 @@ public class LinkUpWebSocketHandler extends TextWebSocketHandler {
     @Override
     protected void handleTextMessage(
             WebSocketSession session, TextMessage message) {
+        messagesReceived.incrementAndGet();
 
         logger.info("Message received from {}: {}",
                 session.getId(), message.getPayload());
@@ -57,6 +63,18 @@ public class LinkUpWebSocketHandler extends TextWebSocketHandler {
         logger.error("Connection error: {}", session.getId(),
                 exception);
     }
+
+        public long getMessagesReceived() {
+    return messagesReceived.get();
+}
+
+public long getMessagesSent() {
+    return messagesSent.get();
+}
+    public void recordMessageSent() {
+    messagesSent.incrementAndGet();
+}
+    
 
     public int getActiveConnections() {
         return sessions.size();
