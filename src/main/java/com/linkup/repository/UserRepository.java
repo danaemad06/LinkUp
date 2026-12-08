@@ -1,4 +1,4 @@
-﻿package com.linkup.repository;
+package com.linkup.repository;
 
 import com.linkup.model.User;
 

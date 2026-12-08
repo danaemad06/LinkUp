@@ -1,4 +1,4 @@
-﻿package com.linkup.model;
+package com.linkup.model;
 
 /**
  * A registered LinkUp user. The password is stored only as a BCrypt hash.
