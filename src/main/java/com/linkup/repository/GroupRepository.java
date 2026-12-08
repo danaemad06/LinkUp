@@ -12,12 +12,19 @@ import java.util.List;
 /**
  * Database access for chat_groups and group_members.
  * All queries use parameters (?) so user input can never change the SQL.
+ *
+ * Note: the connection pool has a single connection, so a query must be finished
+ * before another one starts. Member lists are therefore loaded after the group rows.
  */
 @Repository
 public class GroupRepository {
 
     /** A group with its member IDs, as returned to clients. */
     public record GroupInfo(long id, String name, long ownerId, List<Long> memberIds) {
+    }
+
+    /** A group row without its members, used while loading. */
+    private record GroupRow(long id, String name, long ownerId) {
     }
 
     private final JdbcTemplate jdbcTemplate;
@@ -73,19 +80,27 @@ public class GroupRepository {
                 WHERE m.user_id = ?
                 ORDER BY g.id ASC
                 """;
-        return jdbcTemplate.query(sql, (rs, rowNum) -> {
-            long id = rs.getLong("id");
-            return new GroupInfo(id, rs.getString("name"), rs.getLong("owner_id"), findMemberIds(id));
-        }, userId);
+        // Step 1: load the group rows completely (this releases the connection)
+        List<GroupRow> rows = jdbcTemplate.query(sql,
+                (rs, rowNum) -> new GroupRow(rs.getLong("id"), rs.getString("name"), rs.getLong("owner_id")),
+                userId);
+
+        // Step 2: load the members of each group
+        return rows.stream()
+                .map(r -> new GroupInfo(r.id(), r.name(), r.ownerId(), findMemberIds(r.id())))
+                .toList();
     }
 
     /** Returns one group, or null if it does not exist. */
     public GroupInfo findById(long groupId) {
-        List<GroupInfo> results = jdbcTemplate.query(
+        List<GroupRow> rows = jdbcTemplate.query(
                 "SELECT id, name, owner_id FROM chat_groups WHERE id = ?",
-                (rs, rowNum) -> new GroupInfo(rs.getLong("id"), rs.getString("name"),
-                        rs.getLong("owner_id"), findMemberIds(rs.getLong("id"))),
+                (rs, rowNum) -> new GroupRow(rs.getLong("id"), rs.getString("name"), rs.getLong("owner_id")),
                 groupId);
-        return results.isEmpty() ? null : results.get(0);
+        if (rows.isEmpty()) {
+            return null;
+        }
+        GroupRow row = rows.get(0);
+        return new GroupInfo(row.id(), row.name(), row.ownerId(), findMemberIds(row.id()));
     }
 }
