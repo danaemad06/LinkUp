@@ -1,4 +1,5 @@
 // HTML elements
+
 const userList = document.getElementById("userList");
 const groupList = document.getElementById("groupList");
 const messages = document.getElementById("messages");
@@ -10,7 +11,9 @@ const connectionStatus = document.getElementById("connectionStatus");
 const chatStatus = document.getElementById("chatStatus");
 
 // Application variables
+
 let currentUser = null;
+let availableUsers = [];
 let selectedChat = null;
 let selectedType = null;
 let lastMessageId = 0;
@@ -18,9 +21,11 @@ let socket = null;
 let pollingTimer = null;
 
 // Store messages without duplicates
+
 const messageHistory = new Map();
 
 // Load the logged-in user
+
 async function loadCurrentUser() {
     const response = await fetch("/api/me", {
         credentials: "same-origin"
@@ -42,27 +47,29 @@ async function loadCurrentUser() {
 
     return true;
 }
-// Load available users
-async function loadUsers() {
 
-    const response = await fetch("/api/users");
+// Load available users
+
+async function loadUsers() {
+    const response = await fetch("/api/users", {
+        credentials: "same-origin"
+    });
 
     if (!response.ok) {
         throw new Error("Unable to load users");
     }
 
-    const users = await response.json();
+    availableUsers = await response.json();
+    const users = availableUsers;
 
     userList.replaceChildren();
 
     users.forEach(user => {
-
         if (String(user.id) === String(currentUser.id)) {
             return;
         }
 
         const button = document.createElement("button");
-
         button.textContent = user.username;
 
         button.addEventListener("click", function() {
@@ -74,9 +81,11 @@ async function loadUsers() {
 }
 
 // Load available groups
-async function loadGroups() {
 
-    const response = await fetch("/api/groups");
+async function loadGroups() {
+    const response = await fetch("/api/groups", {
+        credentials: "same-origin"
+    });
 
     if (!response.ok) {
         throw new Error("Unable to load groups");
@@ -87,9 +96,7 @@ async function loadGroups() {
     groupList.replaceChildren();
 
     groups.forEach(group => {
-
         const button = document.createElement("button");
-
         button.textContent = group.name;
 
         button.addEventListener("click", function() {
@@ -101,19 +108,20 @@ async function loadGroups() {
 }
 
 // Select a conversation
-function selectChat(id, name, type) {
 
+function selectChat(id, name, type) {
     selectedChat = id;
     selectedType = type;
 
     chatTitle.textContent = name;
 
     renderMessages();
+    pollMessages();
 }
 
 // Display messages for the selected conversation
-function renderMessages() {
 
+function renderMessages() {
     messages.replaceChildren();
 
     if (selectedChat === null) {
@@ -122,37 +130,35 @@ function renderMessages() {
 
     const history = Array.from(messageHistory.values());
 
-    history.sort((a, b) => a.id - b.id);
+    history.sort((a, b) =>
+        Number(a.timestamp) - Number(b.timestamp)
+    );
 
     history.forEach(msg => {
-
         const isMine =
             String(msg.senderId) === String(currentUser.id);
 
         let belongsToChat = false;
 
         if (selectedType === "group") {
-
             belongsToChat =
                 String(msg.groupId) === String(selectedChat);
-
         } else {
-
             belongsToChat = msg.groupId == null && (
-
-                (isMine &&
-                 String(msg.recipientId) === String(selectedChat))
-
+                (
+                    isMine &&
+                    String(msg.recipientId) === String(selectedChat)
+                )
                 ||
-
-                (!isMine &&
-                 String(msg.senderId) === String(selectedChat) &&
-                 String(msg.recipientId) === String(currentUser.id))
+                (
+                    !isMine &&
+                    String(msg.senderId) === String(selectedChat) &&
+                    String(msg.recipientId) === String(currentUser.id)
+                )
             );
         }
 
         if (belongsToChat) {
-
             const bubble = document.createElement("div");
 
             bubble.className = isMine
@@ -169,433 +175,618 @@ function renderMessages() {
 }
 
 // Store a message without duplication
-function saveMessage(msg) {
 
-    if (msg.id == null) {
+function saveMessage(msg) {
+    if (!msg) {
         return;
     }
 
-    messageHistory.set(String(msg.id), msg);
+    const normalizedMessage = {
+        ...msg,
+        id: msg.id ?? msg.messageId,
+        recipientId: msg.recipientId ?? msg.receiverId
+    };
+
+    if (normalizedMessage.id == null) {
+        return;
+    }
+
+    messageHistory.set(
+        String(normalizedMessage.id),
+        normalizedMessage
+    );
 
     renderMessages();
-}// Generate a unique ID for each message
-	function generateUUID() {
+}
+
+// Acknowledge a received message
+
+async function acknowledgeReceivedMessage(msg) {
+    const messageId = msg.messageId ?? msg.id;
+
+    if (!messageId) return;
+
+    try {
+        await fetch("/api/chat/ack", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            credentials: "same-origin",
+            body: JSON.stringify({
+                messageId: messageId
+            })
+        });
+    } catch (error) {
+        console.error("Message acknowledgment failed:", error);
+    }
+}
+
+// Generate a unique ID for each message
+
+function generateUUID() {
+    if (typeof crypto.randomUUID === "function") {
+        return crypto.randomUUID();
+    }
+
+    return "10000000-1000-4000-8000-100000000000"
+        .replace(/[018]/g, c =>
+            (
+                Number(c) ^ crypto.getRandomValues(
+                    new Uint8Array(1)
+                )[0] & 15 >> Number(c) / 4
+            ).toString(16)
+        );
+}
+
+// Send a message using HTTP
+
+async function sendHTTP(message) {
+    let url;
+    let body;
+
+    if (message.groupId != null) {
+        url = `/api/groups/${encodeURIComponent(message.groupId)}/messages`;
+
+        body = {
+            clientMessageId: message.clientMessageId,
+            content: message.content
+        };
+    } else {
+        url = "/api/chat/send";
+
+        body = {
+            clientMessageId: message.clientMessageId,
+            recipientId: message.recipientId,
+            content: message.content
+        };
+    }
 
-	    if (typeof crypto.randomUUID === "function") {
-	        return crypto.randomUUID();
-	    }
+    const response = await fetch(url, {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json"
+        },
+        credentials: "same-origin",
+        body: JSON.stringify(body)
+    });
 
-	    return "10000000-1000-4000-8000-100000000000"
-	        .replace(/[018]/g, c =>
-	            (Number(c) ^ crypto.getRandomValues(
-	                new Uint8Array(1)
-	            )[0] & 15 >> Number(c) / 4).toString(16)
-	        );
-	}
+    if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(errorText || "Message could not be sent");
+    }
 
-	// Send a message using HTTP
-	async function sendHTTP(message) {
+    const result = await response.json();
 
-	    const response = await fetch("/api/messages", {
+    if (message.groupId != null) {
+        saveMessage(result);
+    } else if (!result.success) {
+        throw new Error(result.description || "Message was rejected");
+    }
 
-	        method: "POST",
+    return result;
+}
 
-	        headers: {
-	            "Content-Type": "application/json"
-	        },
+// Prevent overlapping polling requests
 
-	        body: JSON.stringify(message)
-	    });
+let isPolling = false;
 
-	    if (!response.ok) {
-	        throw new Error("Message could not be sent");
-	    }
+// Receive new messages using HTTP
 
-	    const savedMessage = await response.json();
+async function pollMessages() {
+    if (selectedChat === null) return;
 
-	    saveMessage(savedMessage);
+    if (isPolling) return;
 
-	    return savedMessage;
-	}
+    isPolling = true;
 
-	// Prevent overlapping polling requests
-	let isPolling = false;
+    try {
+        let url;
 
-	// Receive new messages using HTTP
-	async function pollMessages() {
+        if (selectedType === "group") {
+            url = `/api/groups/${encodeURIComponent(selectedChat)}/messages`;
+        } else {
+            url = `/api/chat/history?with=${encodeURIComponent(selectedChat)}`;
+        }
 
-	    if (isPolling) {
-	        return;
-	    }
+        const response = await fetch(url, {
+            method: "GET",
+            credentials: "same-origin"
+        });
 
-	    isPolling = true;
+        if (!response.ok) {
+            throw new Error("Could not load message history");
+        }
 
-	    try {
+        const receivedMessages = await response.json();
 
-	        const response = await fetch(
-	            "/api/messages?after=" + lastMessageId
-	        );
+        receivedMessages.forEach(message => {
+            saveMessage(message);
+        });
 
-	        if (!response.ok) {
-	            throw new Error("Connection failed");
-	        }
+    } catch (error) {
+        console.error("Message history error:", error);
+    } finally {
+        isPolling = false;
+    }
+}
 
-	        const newMessages = await response.json();
+// Start HTTP polling
 
-	        newMessages.sort((a, b) => a.id - b.id);
+function startHTTP() {
+    stopHTTP();
 
-	        newMessages.forEach(msg => {
+    pollMessages();
 
-	            saveMessage(msg);
+    pollingTimer = setInterval(pollMessages, 1000);
+}
 
-	            lastMessageId = Math.max(
-	                lastMessageId, Number(msg.id)
-	            );
-	        });
+// Stop HTTP polling
 
-	        connectionStatus.textContent = "HTTP Connected";
-	        connectionStatus.style.color = "green";
+function stopHTTP() {
+    if (pollingTimer !== null) {
+        clearInterval(pollingTimer);
+        pollingTimer = null;
+    }
+}
 
-	    } catch (error) {
+// WebSocket reconnection variables
 
-	        connectionStatus.textContent = "Disconnected";
-	        connectionStatus.style.color = "red";
+let reconnectTimer = null;
+let reconnectAttempts = 0;
 
-	    } finally {
+// Start WebSocket connection
 
-	        isPolling = false;
-	    }
-	}
+function startWebSocket() {
+    stopHTTP();
+    stopWebSocket();
 
-	// Start HTTP polling
-	function startHTTP() {
+    const scheme = location.protocol === "https:"
+        ? "wss:"
+        : "ws:";
 
-	    stopHTTP();
+    const url = scheme + "//" + location.host +
+        "/ws?userId=" + encodeURIComponent(currentUser.id);
 
-	    pollMessages();
+    connectionStatus.textContent = "Connecting...";
 
-	    pollingTimer = setInterval(pollMessages, 1000);
-	}
+    socket = new WebSocket(url);
 
-	// Stop HTTP polling
-	function stopHTTP() {
+    const activeSocket = socket;
 
-	    if (pollingTimer !== null) {
+    // When connection opens
 
-	        clearInterval(pollingTimer);
+    socket.onopen = function() {
+        if (socket !== activeSocket) return;
 
-	        pollingTimer = null;
-	    }
-	}
-	// WebSocket reconnection variables
-	let reconnectTimer = null;
-	let reconnectAttempts = 0;
+        reconnectAttempts = 0;
 
-	// Start WebSocket connection
-	function startWebSocket() {
+        connectionStatus.textContent = "WebSocket Connected";
+        connectionStatus.style.color = "green";
 
-	    stopHTTP();
-	    stopWebSocket();
+        socket.send(JSON.stringify({
+            type: "sync",
+            after: lastMessageId
+        }));
+    };
 
-	    const scheme = location.protocol === "https:"
-	        ? "wss:"
-	        : "ws:";
+    // When a message arrives
 
-	    const url = scheme + "//" + location.host + "/ws";
+    socket.onmessage = function(event) {
+        if (socket !== activeSocket) return;
 
-	    connectionStatus.textContent = "Connecting...";
+        let data;
 
-	    socket = new WebSocket(url);
+        try {
+            data = JSON.parse(event.data);
+        } catch (error) {
+            console.error("Invalid WebSocket response:", error);
+            return;
+        }
 
-	    const activeSocket = socket;
+        switch (data.type) {
+            case "message":
+                saveMessage(data.payload);
+                acknowledgeReceivedMessage(data.payload);
+                break;
 
-	    // When connection opens
-	    socket.onopen = function() {
+            case "syncResult": {
+                const history = data.payload || [];
 
-	        if (socket !== activeSocket) return;
+                history.forEach(msg => {
+                    saveMessage(msg);
+                    acknowledgeReceivedMessage(msg);
+                });
 
-	        reconnectAttempts = 0;
+                break;
+            }
 
-	        connectionStatus.textContent = "WebSocket Connected";
-	        connectionStatus.style.color = "green";
+            case "ack":
+                if (data.payload && data.payload.messageId) {
+                    acknowledgeMessage(data.payload.messageId);
+                }
 
-	        socket.send(JSON.stringify({
-	            type: "sync",
-	            after: lastMessageId
-	        }));
-	    };
+                chatStatus.textContent =
+                    "Message accepted by server";
+                break;
 
-	    // When a message arrives
-	    socket.onmessage = function(event) {
+            case "error":
+                chatStatus.textContent =
+                    data.message || "Server error";
+                break;
 
-	        if (socket !== activeSocket) return;
+            default:
+                console.warn("Unknown WebSocket message type:", data.type);
+        }
+    };
 
-	        const data = JSON.parse(event.data);
+    // When connection closes
 
-	        switch (data.type) {
+    socket.onclose = function() {
+        if (socket !== activeSocket) return;
 
-	            case "message":
-	                saveMessage(data.payload);
-	                break;
+        connectionStatus.textContent = "Disconnected";
+        connectionStatus.style.color = "red";
 
-	            case "syncResult":
+        if (protocol.value === "websocket") {
+            const delay = Math.min(
+                1000 * Math.pow(2, reconnectAttempts),
+                10000
+            );
 
-	                const history = data.payload;
+            reconnectAttempts++;
 
-	                history.sort((a, b) => a.id - b.id);
+            reconnectTimer = setTimeout(
+                startWebSocket,
+                delay
+            );
+        }
+    };
 
-	                history.forEach(msg => {
-	                    saveMessage(msg);
-	                });
+    socket.onerror = function() {
+        if (socket !== activeSocket) return;
 
-	                history.forEach(msg => {
-	                    lastMessageId = Math.max(
-	                        lastMessageId,
-	                        Number(msg.id)
-	                    );
-	                });
+        connectionStatus.textContent = "Connection error";
+        connectionStatus.style.color = "red";
+    };
+}
 
-	                break;
+// Send using WebSocket
 
-	            case "ack":
-				acknowledgeMessage(data.payload.clientMessageId);
-	                chatStatus.textContent =
-	                    "Message accepted by server";
-	                break;
+function sendWebSocket(message) {
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+        throw new Error("WebSocket is disconnected");
+    }
 
-	            case "error":
-	                chatStatus.textContent =
-	                    data.message || "Server error";
-	                break;
-	        }
-	    };
+    if (message.groupId != null) {
+        throw new Error("Group messages must use HTTP");
+    }
 
-	    // When connection closes
-	    socket.onclose = function() {
+    const payload = {
+        messageId: message.clientMessageId,
+        senderId: String(currentUser.id),
+        receiverId: String(message.recipientId),
+        content: message.content,
+        timestamp: Date.now()
+    };
 
-	        if (socket !== activeSocket) return;
+    socket.send(JSON.stringify({
+        type: "send",
+        payload: payload
+    }));
+}
 
-	        connectionStatus.textContent = "Disconnected";
-	        connectionStatus.style.color = "red";
+// Close WebSocket connection
 
-	        if (protocol.value === "websocket") {
+function stopWebSocket() {
+    clearTimeout(reconnectTimer);
 
-	            const delay = Math.min(
-	                1000 * Math.pow(2, reconnectAttempts),
-	                10000
-	            );
+    reconnectTimer = null;
 
-	            reconnectAttempts++;
+    if (socket !== null) {
+        const oldSocket = socket;
 
-	            reconnectTimer = setTimeout(
-	                startWebSocket, delay
-	            );
-	        }
-	    };
+        socket = null;
 
-	    socket.onerror = function() {
+        oldSocket.close();
+    }
+}
 
-	        if (socket !== activeSocket) return;
+// Pending messages
 
-	        connectionStatus.textContent = "Connection error";
-	        connectionStatus.style.color = "red";
-	    };
-	}
+let pendingMessages = new Map();
+let retrying = false;
 
-	// Send using WebSocket
-	function sendWebSocket(message) {
+function pendingKey() {
+    return "linkup_pending_" + currentUser.id;
+}
 
-	    if (!socket || socket.readyState !== WebSocket.OPEN) {
-	        throw new Error("WebSocket is disconnected");
-	    }
+function savePending() {
+    localStorage.setItem(
+        pendingKey(),
+        JSON.stringify([...pendingMessages.values()])
+    );
+}
 
-	    socket.send(JSON.stringify({
-	        type: "send",
-	        payload: message
-	    }));
-	}
+function loadPending() {
+    const saved = JSON.parse(
+        localStorage.getItem(pendingKey()) || "[]"
+    );
 
-	// Close WebSocket connection
-	function stopWebSocket() {
+    saved.forEach(msg => {
+        pendingMessages.set(msg.clientMessageId, msg);
+    });
+}
 
-	    clearTimeout(reconnectTimer);
+function acknowledgeMessage(id) {
+    pendingMessages.delete(id);
+    savePending();
+}
 
-	    reconnectTimer = null;
+// Retry pending messages
 
-	    if (socket !== null) {
+async function retryPending() {
+    if (retrying || !currentUser) return;
 
-	        const oldSocket = socket;
+    retrying = true;
 
-	        socket = null;
+    try {
+        for (const msg of pendingMessages.values()) {
+            if (protocol.value === "http" || msg.groupId != null) {
+                await sendHTTP(msg);
+                acknowledgeMessage(msg.clientMessageId);
+            } else {
+                sendWebSocket(msg);
+            }
+        }
+    } catch (error) {
+        console.error("Pending message retry failed:", error);
+        chatStatus.textContent = "Waiting for connection...";
+    } finally {
+        retrying = false;
+    }
+}
 
-	        oldSocket.close();
-	    }
-	}
-	let pendingMessages = new Map();
-	let retrying = false;
+// Send message form
 
-	function pendingKey() {
-	    return "linkup_pending_" + currentUser.id;
-	}
+messageForm.addEventListener("submit", function(e) {
+    e.preventDefault();
 
-	function savePending() {
-	    localStorage.setItem(
-	        pendingKey(),
-	        JSON.stringify([...pendingMessages.values()])
-	    );
-	}
+    if (selectedChat === null || !messageInput.value.trim()) {
+        return;
+    }
 
-	function loadPending() {
-	    const saved = JSON.parse(
-	        localStorage.getItem(pendingKey()) || "[]"
-	    );
+    const msg = {
+        clientMessageId: generateUUID(),
+        content: messageInput.value.trim()
+    };
 
-	    saved.forEach(msg => {
-	        pendingMessages.set(msg.clientMessageId, msg);
-	    });
-	}
+    if (selectedType === "group") {
+        msg.groupId = selectedChat;
+    } else {
+        msg.recipientId = selectedChat;
+    }
 
-	function acknowledgeMessage(id) {
-	    pendingMessages.delete(id);
-	    savePending();
-	}
+    pendingMessages.set(msg.clientMessageId, msg);
+    savePending();
 
-	async function retryPending() {
-	    if (retrying || !currentUser) return;
+    messageInput.value = "";
 
-	    retrying = true;
+    retryPending();
+});
 
-	    try {
-	        for (const msg of pendingMessages.values()) {
-	            if (protocol.value === "http") {
-	                await sendHTTP(msg);
-	                acknowledgeMessage(msg.clientMessageId);
-	            } else {
-	                sendWebSocket(msg);
-	            }
-	        }
-	    } catch (error) {
-	        chatStatus.textContent = "Waiting for connection...";
-	    } finally {
-	        retrying = false;
-	    }
-	}
+// Change communication protocol
 
-	messageForm.addEventListener("submit", function(e) {
-	    e.preventDefault();
+protocol.addEventListener("change", function() {
+    stopHTTP();
+    stopWebSocket();
 
-	    if (selectedChat === null || !messageInput.value.trim()) {
-	        return;
-	    }
+    if (protocol.value === "http") {
+        startHTTP();
+    } else {
+        startWebSocket();
+    }
+});
 
-	    const msg = {
-	        clientMessageId: generateUUID(),
-	        content: messageInput.value
-	    };
+// Retry pending messages periodically
 
-	    if (selectedType === "group") {
-	        msg.groupId = selectedChat;
-	    } else {
-	        msg.recipientId = selectedChat;
-	    }
+setInterval(retryPending, 3000);
 
-	    pendingMessages.set(msg.clientMessageId, msg);
-	    savePending();
+// Create a group
 
-	    messageInput.value = "";
-	    retryPending();
-	});
+document.getElementById("createGroupBtn")
+    .addEventListener("click", async function() {
 
-	protocol.addEventListener("change", function() {
-	    stopHTTP();
-	    stopWebSocket();
+        const nameInput = prompt("Enter group name:");
 
-	    if (protocol.value === "http") {
-	        startHTTP();
-	    } else {
-	        startWebSocket();
-	    }
-	});
+        if (nameInput === null) return;
 
-	setInterval(retryPending, 3000);
-	
-	
-	
-	document.getElementById("createGroupBtn")
-	    .addEventListener("click", async function() {
+        const name = nameInput.trim();
 
-	    const name = prompt("Enter group name:");
+        if (!name) {
+            chatStatus.textContent = "Please enter a group name.";
+            return;
+        }
 
-	    if (!name || !name.trim()) return;
+        try {
+            // Refresh users before displaying member options
 
-	    try {
-	        const response = await fetch("/api/groups", {
-	            method: "POST",
-	            headers: {
-	                "Content-Type": "application/json"
-	            },
-	            body: JSON.stringify({
-	                name: name.trim()
-	            })
-	        });
+            await loadUsers();
 
-	        if (!response.ok) {
-	            throw new Error("Could not create group");
-	        }
+            const selectableUsers = availableUsers.filter(
+                user => String(user.id) !== String(currentUser.id)
+            );
 
-	        await loadGroups();
+            if (selectableUsers.length === 0) {
+                chatStatus.textContent =
+                    "No other users are available to add.";
+                return;
+            }
 
-	        chatStatus.textContent = "Group created successfully";
+            // Display available users
 
-	    } catch (error) {
-	        chatStatus.textContent = error.message;
-	    }
-	});
+            const userOptions = selectableUsers
+                .map(user => `${user.id}: ${user.username}`)
+                .join("\n");
 
-	document.getElementById("logoutBtn")
-	    .addEventListener("click", async function() {
+            const selectedInput = prompt(
+                "Enter the ID(s) of the member(s) to add, separated by commas:\n\n" +
+                userOptions
+            );
 
-	    try {
-	        const response = await fetch("/api/logout", {
-	            method: "POST"
-	        });
+            if (selectedInput === null || !selectedInput.trim()) {
+                chatStatus.textContent =
+                    "Group creation cancelled. Select at least one member.";
+                return;
+            }
 
-	        if (!response.ok) {
-	            throw new Error("Logout failed");
-	        }
+            // Validate selected member IDs
 
-	        stopHTTP();
-	        stopWebSocket();
+            const allowedIds = new Set(
+                selectableUsers.map(user => Number(user.id))
+            );
 
-	        window.location.href = "index.html";
+            const memberIds = [...new Set(
+                selectedInput.split(",")
+                    .map(value => Number(value.trim()))
+                    .filter(id =>
+                        Number.isInteger(id) &&
+                        allowedIds.has(id)
+                    )
+            )];
 
-	    } catch (error) {
-	        chatStatus.textContent = error.message;
-	    }
-	});
-	async function initializeApp() {
-	    try {
-	        await loadCurrentUser();
+            if (memberIds.length === 0) {
+                chatStatus.textContent =
+                    "No valid members selected. Enter the ID of at least one listed user.";
+                return;
+            }
 
-	        if (!currentUser) return;
+            // Send group creation request
 
-	        loadPending();
+            const response = await fetch("/api/groups", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                credentials: "same-origin",
+                body: JSON.stringify({
+                    name: name,
+                    memberIds: memberIds
+                })
+            });
 
-	        await loadUsers();
-	        await loadGroups();
+            if (!response.ok) {
+                let errorMessage = "Could not create group.";
 
-	        if (protocol.value === "http") {
-	            startHTTP();
-	        } else {
-	            startWebSocket();
-	        }
+                try {
+                    const errorBody = await response.json();
 
-	        retryPending();
+                    errorMessage =
+                        errorBody.message ||
+                        errorBody.description ||
+                        errorMessage;
 
-	    } catch (error) {
-	        chatStatus.textContent = "Failed to load application";
-	        console.error(error);
-	    }
-	}
+                } catch (_) {
+                    errorMessage = "Could not create group. Please try again.";
+                }
 
-	initializeApp();
+                throw new Error(errorMessage);
+            }
+
+            const createdGroup = await response.json();
+
+            await loadGroups();
+
+            chatStatus.textContent = "Group created successfully.";
+
+            if (createdGroup && createdGroup.id != null) {
+                selectChat(
+                    createdGroup.id,
+                    createdGroup.name || name,
+                    "group"
+                );
+            }
+
+        } catch (error) {
+            console.error("Group creation failed:", error);
+
+            chatStatus.textContent =
+                error.message || "Could not create group.";
+        }
+    });
+
+// Logout
+
+document.getElementById("logoutBtn")
+    .addEventListener("click", async function() {
+
+        try {
+            const response = await fetch("/api/logout", {
+                method: "POST",
+                credentials: "same-origin"
+            });
+
+            if (!response.ok) {
+                throw new Error("Logout failed");
+            }
+
+            stopHTTP();
+            stopWebSocket();
+
+            window.location.href = "index.html";
+
+        } catch (error) {
+            chatStatus.textContent = error.message;
+        }
+    });
+
+// Initialize application
+
+async function initializeApp() {
+    try {
+        const loggedIn = await loadCurrentUser();
+
+        if (!loggedIn || !currentUser) return;
+
+        loadPending();
+
+        await loadUsers();
+        await loadGroups();
+
+        if (protocol.value === "http") {
+            startHTTP();
+        } else {
+            startWebSocket();
+        }
+
+        retryPending();
+
+    } catch (error) {
+        chatStatus.textContent = "Failed to load application";
+        console.error(error);
+    }
+}
+
+// Start the application
+
+initializeApp();

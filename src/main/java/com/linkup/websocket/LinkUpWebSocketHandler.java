@@ -9,6 +9,7 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.util.Map;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -134,11 +135,22 @@ public class LinkUpWebSocketHandler extends TextWebSocketHandler {
 
         String type = typeNode.asText();
 
+        if ("sync".equals(type)) {
+            List<Message> pendingMessages =
+                    messageService.synchronizeMessages(connection.userId);
+
+            sendEnvelope(
+                    connection.session,
+                    "syncResult",
+                    pendingMessages
+            );
+            return;
+        }
+
         if (!"send".equals(type)) {
             sendError(connection.session, "Unsupported message type");
             return;
         }
-
         JsonNode payload = root.get("payload");
 
         if (payload == null || payload.isNull()) {
