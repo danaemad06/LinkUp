@@ -1,0 +1,15 @@
+Server-side store-and-read benchmark
+Run ID: 1796743936555
+Java: 17.0.3 | OS: Windows 11 | CPU cores: 8
+Warm-up runs per scenario (not recorded): 10
+Recorded runs per scenario: 30
+Timer: System.nanoTime(), milliseconds. One JVM, local SQLite file, no network.
+store = accept and store. store+read = until every recipient has read the message back.
+NOT end-to-end delivery latency: no Wi-Fi, HTTP, WebSocket or phone included.
+
+scenario   recipients | store ms (mean/median/p95)   | store+read ms (mean/median/p95)
+private             1 | 11.00 / 9.96 / 16.61         | 11.34 / 10.29 / 16.93       
+group_2             1 | 10.83 / 10.77 / 13.19        | 11.48 / 11.42 / 13.74       
+group_3             2 | 11.12 / 10.57 / 13.33        | 11.75 / 11.18 / 14.07       
+group_10            9 | 9.90 / 9.79 / 13.04          | 11.44 / 11.04 / 14.67       
+group_50           49 | 10.44 / 10.09 / 13.17        | 16.59 / 16.44 / 22.29       
